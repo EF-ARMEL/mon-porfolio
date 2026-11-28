@@ -119,6 +119,77 @@ export async function seedProjectsIfEmpty(): Promise<void> {
   }
 }
 
+/**
+ * Projets ajoutés après la mise en ligne : insérés une seule fois dans une base
+ * existante (un drapeau dans `settings` empêche de les recréer si l'admin les
+ * supprime ensuite). Ils se placent en fin de casier ; l'ordre se change dans l'admin.
+ */
+const ADDITIONS: { key: string; project: Omit<DetailProject, "id"> }[] = [
+  {
+    key: "ciapol",
+    project: {
+      title: "CIAPOL",
+      year: "2026",
+      kicker: "Refonte · Site institutionnel",
+      tags: ["Next.js", "React", "TypeScript", "Tailwind", "GSAP"],
+      href: "https://ciapol-redesign.vercel.app/",
+      image: "/projects/ciapol.jpg",
+      desc: "Refonte du site officiel du Centre Ivoirien Antipollution : services, projets, qualité de l'air et signalement d'une pollution en quelques clics.",
+      detail: {
+        objective:
+          "Donner au Centre Ivoirien Antipollution, établissement public du Ministère de l'Environnement, un site à la hauteur de sa mission : rendre lisible ce qu'il fait pour les eaux, l'air et les sols de Côte d'Ivoire, et permettre à chacun de signaler une pollution.",
+        blocks: [
+          {
+            title: "Services & projets",
+            desc: "Chaque sous-direction (CIPOMAR, LCE, UNIPOL…) et chaque programme (RNO, GIAMSUC, One Health…) a sa page claire, avec un parcours de dépollution expliqué en six étapes.",
+          },
+          {
+            title: "Signaler une pollution",
+            desc: "Un accès direct depuis toutes les pages pour alerter le CIAPOL, à côté des données de qualité de l'air, des actualités, des vidéos et du magazine.",
+          },
+          {
+            title: "Rapide et animé",
+            desc: "Site 100 % statique en Next.js 16, animations GSAP et défilement Lenis, testé avec Playwright et déployé sur Vercel.",
+          },
+        ],
+        facts: ["Rôle — Refonte UI/UX & développement", "Statut — En ligne", "Année — 2026"],
+      },
+      from: "#0a2240",
+      to: "#FFD000",
+    },
+  },
+];
+
+let additionsDone = false;
+
+/** Ajoute une fois les projets de ADDITIONS (no-op ensuite, y compris par instance). */
+export async function addNewProjectsOnce(): Promise<void> {
+  if (additionsDone) return;
+  await initDb();
+  for (const { key, project } of ADDITIONS) {
+    const flag = `project_added:${key}`;
+    const seen = await db().execute({ sql: "SELECT 1 FROM settings WHERE key = ?", args: [flag] });
+    if (seen.rows.length > 0) continue;
+    const rs = await db().execute("SELECT id, sort_order FROM projects");
+    const ids = new Set(rs.rows.map((r) => String(r.id)));
+    const maxOrder = rs.rows.reduce((m, r) => Math.max(m, Number(r.sort_order)), -1);
+    let n = rs.rows.length + 1;
+    while (ids.has(String(n).padStart(2, "0"))) n++;
+    const data: DetailProject = { id: String(n).padStart(2, "0"), ...project };
+    // Le drapeau d'abord : deux requêtes simultanées ne créent pas de doublon.
+    const claim = await db().execute({
+      sql: "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+      args: [flag, data.id],
+    });
+    if (claim.rowsAffected === 0) continue;
+    await db().execute({
+      sql: "INSERT INTO projects (id, sort_order, data) VALUES (?, ?, ?)",
+      args: [data.id, maxOrder + 1, JSON.stringify(data)],
+    });
+  }
+  additionsDone = true;
+}
+
 /** Liste ordonnée de tous les projets (pour la page publique et l'admin). */
 export async function listProjects(): Promise<ProjectRecord[]> {
   await initDb();
